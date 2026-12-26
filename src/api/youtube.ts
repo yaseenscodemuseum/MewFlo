@@ -1,4 +1,5 @@
 import { coreTitle, leadArtist } from '../../api/_lib/text.js';
+import { findVideo, YouTubeQuotaError, YouTubeSearchError } from '../../api/_lib/youtube.js';
 import { mapPool } from '../lib/pool';
 import { beginSignIn, ExportError, randomToken, SignInRequired, TokenStore } from './oauth';
 
@@ -58,21 +59,53 @@ async function insert(resource: string, body: unknown, retried = false): Promise
   throw new ExportError('YouTube had a problem. Try again in a moment.');
 }
 
+let refreshing: Promise<void> | undefined;
+
+/** Searches with the listener's own sign-in, for when the server's key can't. */
+async function searchSignedIn(title: string, artist: string, retried = false): Promise<string | null> {
+  if (!tokens.access) throw new SignInRequired();
+  try {
+    return await findVideo(title, artist, { token: tokens.access });
+  } catch (error) {
+    if (!(error instanceof YouTubeSearchError) || error.status !== 401) throw error;
+    if (retried || !tokens.refresh) throw new SignInRequired();
+    // Several searches can expire together; they share one refresh.
+    refreshing ??= requestToken('refresh', { refreshToken: tokens.refresh }).finally(() => (refreshing = undefined));
+    await refreshing;
+    return searchSignedIn(title, artist, true);
+  }
+}
+
 async function findVideos(
   tracks: { title: string; artist: string }[],
   onProgress: (done: number) => void,
+  signedIn = false,
 ): Promise<string[]> {
   let done = 0;
   let quotaReached = false;
   let failed = false;
   const ids = await mapPool(tracks, 4, async (track) => {
     // Normalized so that every spelling of a song shares one cached answer.
-    const query = new URLSearchParams({ title: coreTitle(track.title), artist: leadArtist(track.artist) });
-    const response = await fetch(`/api/youtube/resolve?${query}`);
-    quotaReached ||= response.status === 429;
-    failed ||= !response.ok;
+    const song = { title: coreTitle(track.title), artist: leadArtist(track.artist) };
+    const response = await fetch(`/api/youtube/resolve?${new URLSearchParams(song)}`);
+    let id: string | null = null;
+    if (response.ok) {
+      id = (await response.json()).id;
+    } else if (response.status === 429) {
+      quotaReached = true;
+    } else if (signedIn && !quotaReached) {
+      try {
+        id = await searchSignedIn(song.title, song.artist);
+      } catch (error) {
+        if (error instanceof SignInRequired) throw error;
+        if (error instanceof YouTubeQuotaError) quotaReached = true;
+        else failed = true;
+      }
+    } else {
+      failed = true;
+    }
     onProgress(++done);
-    return response.ok ? ((await response.json()).id as string | null) : null;
+    return id;
   });
   const found = [...new Set(ids.filter((id): id is string => !!id))];
   if (!found.length) {
@@ -104,7 +137,7 @@ export async function exportPlaylist(
   onProgress: (done: number) => void,
 ): Promise<{ url: string; missed: number }> {
   if (!tokens.access) throw new SignInRequired();
-  const ids = await findVideos(playlist.tracks, onProgress);
+  const ids = await findVideos(playlist.tracks, onProgress, true);
   const created = await insert('playlists?part=snippet,status', {
     snippet: { title: playlist.title, description: `${playlist.description} Made with MewFlo.`.trim() },
     status: { privacyStatus: 'public' },

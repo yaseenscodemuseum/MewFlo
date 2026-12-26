@@ -3,7 +3,7 @@ import { buildPrompt, curate, parsePreferences } from './_lib/engine.js';
 import { rateLimit } from './_lib/limit.js';
 import { ModelsUnavailableError, proposeTracks } from './_lib/models.js';
 import type { StreamEvent } from './_lib/types.js';
-import { findVideo, googleToken, YouTubeQuotaError } from './_lib/youtube.js';
+import { findVideo, googleToken, YouTubeQuotaError, YouTubeSearchError } from './_lib/youtube.js';
 
 const app = express();
 app.disable('x-powered-by');
@@ -60,14 +60,18 @@ app.get('/api/youtube/resolve', rateLimit(90), async (req, res) => {
   const artist = String(req.query.artist ?? '').slice(0, 160);
   if (!title || !artist) return res.status(400).json({ error: 'title and artist are required' });
   try {
-    const id = await findVideo(title, artist);
+    const key = process.env.YOUTUBE_API_KEY?.trim();
+    if (!key) throw new YouTubeSearchError(500, 'YOUTUBE_API_KEY_NOT_SET');
+    const id = await findVideo(title, artist, { key });
     res.setHeader('Cache-Control', `public, max-age=3600, s-maxage=${id ? 14 * 86_400 : 86_400}`);
     res.json({ id });
   } catch (error) {
     console.error('YouTube lookup failed:', (error as Error).message);
     res.setHeader('Cache-Control', 'no-store');
     const quota = error instanceof YouTubeQuotaError;
-    res.status(quota ? 429 : 502).json({ error: quota ? 'quota' : 'lookup failed' });
+    // Google's reason code (such as API_KEY_INVALID) names the setup problem without exposing the key.
+    const reason = error instanceof YouTubeSearchError ? error.reason : undefined;
+    res.status(quota ? 429 : 502).json({ error: quota ? 'quota' : 'lookup failed', reason });
   }
 });
 

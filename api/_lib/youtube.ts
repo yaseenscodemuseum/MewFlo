@@ -27,7 +27,16 @@ export function describeVideo(id: string, rawTitle: string, rawChannel: string):
 
 export class YouTubeQuotaError extends Error {}
 
-export async function findVideo(title: string, artist: string): Promise<string | null> {
+export class YouTubeSearchError extends Error {
+  constructor(readonly status: number, readonly reason: string) {
+    super(`YouTube search failed: ${status} ${reason}`);
+  }
+}
+
+/** The server searches with its API key, the browser with the listener's own sign-in. */
+export type YouTubeAuth = { key: string } | { token: string };
+
+export async function findVideo(title: string, artist: string, auth: YouTubeAuth): Promise<string | null> {
   const url = new URL('https://www.googleapis.com/youtube/v3/search');
   url.search = new URLSearchParams({
     part: 'snippet',
@@ -35,14 +44,18 @@ export async function findVideo(title: string, artist: string): Promise<string |
     type: 'video',
     videoCategoryId: '10',
     maxResults: '8',
-    key: process.env.YOUTUBE_API_KEY ?? '',
+    ...('key' in auth ? { key: auth.key } : {}),
   }).toString();
-  const response = await fetch(url, { signal: AbortSignal.timeout(8_000) });
+  const response = await fetch(url, {
+    headers: 'token' in auth ? { Authorization: `Bearer ${auth.token}` } : {},
+    signal: AbortSignal.timeout(8_000),
+  });
   if (!response.ok) {
     // A 403 is also how Google reports a bad key or a disabled API.
-    const reason: string | undefined = (await response.json().catch(() => null))?.error?.errors?.[0]?.reason;
-    if (response.status === 429 || /quota|rateLimit/i.test(reason ?? '')) throw new YouTubeQuotaError('YouTube search quota reached');
-    throw new Error(`YouTube search failed: ${response.status} ${reason ?? ''}`.trim());
+    const error = (await response.json().catch(() => null))?.error;
+    const reason: string = error?.details?.find((d: any) => d.reason)?.reason ?? error?.errors?.[0]?.reason ?? 'unknown';
+    if (response.status === 429 || /quota|rateLimit/i.test(reason)) throw new YouTubeQuotaError('YouTube search quota reached');
+    throw new YouTubeSearchError(response.status, reason);
   }
   const body: any = await response.json();
   const videos: VideoResult[] = (body.items ?? []).map((item: any) =>

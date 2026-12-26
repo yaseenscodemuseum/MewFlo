@@ -66,6 +66,22 @@ describe('youtube', () => {
     stub((url) => json({ id: url.includes('location') ? 'vid1' : null }));
     expect(await queuePlaylist(playlist.tracks, () => {})).toEqual({ url: 'https://www.youtube.com/watch_videos?video_ids=vid1', missed: 1 });
   });
+  it('searches with the listener sign-in when the server key fails, refreshing once', async () => {
+    const { exportPlaylist } = await import('../src/api/youtube');
+    let expired = true;
+    stub((url) => {
+      if (url.includes('resolve')) return json({ error: 'lookup failed' }, 502);
+      if (url.includes('/refresh')) { expired = false; return json({ access_token: 'new' }); }
+      if (expired) return json({}, 401);
+      if (url.includes('/search')) {
+        return json({ items: url.includes('khalid') ? [{ id: { videoId: 'a' }, snippet: { title: 'Location', channelTitle: 'Khalid - Topic' } }] : [] });
+      }
+      return json({ id: 'Y' });
+    });
+    expect(await exportPlaylist(playlist, () => {})).toEqual({ url: 'https://music.youtube.com/playlist?list=Y', missed: 1 });
+    expect(calls.filter((c) => c.url.includes('/refresh'))).toHaveLength(1);
+    expect(calls.filter((c) => c.url.includes('/search')).at(-1)!.auth).toBe('Bearer new');
+  });
   it('keeps songs already saved when the quota runs out', async () => {
     const { exportPlaylist } = await import('../src/api/youtube');
     let added = 0;
