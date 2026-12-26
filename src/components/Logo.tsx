@@ -1,16 +1,5 @@
-export const Logo = (): JSX.Element => {
-  return (
-    <a
-      href="https://yaseensportfolio.vercel.app"
-      className="absolute top-[18px] left-[29px] z-[1001]"
-      target="_blank"
-      rel="noopener noreferrer"
-    >
-      <img
-        src="/logo.svg"
-        alt="MewFlo"
-        className="h-[75px] w-auto transition-all brightness-0 invert"
-      />
-    </a>
-  );
-};
+export const Logo = () => (
+  <a href="https://yaseensportfolio.vercel.app" target="_blank" rel="noopener noreferrer" className="shrink-0">
+    <img src="/logo.webp" alt="Yaseen's portfolio" width={48} height={48} />
+  </a>
+);

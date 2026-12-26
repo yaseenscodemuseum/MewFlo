@@ -1,52 +1,36 @@
-import React from 'react';
-import { BrowserRouter as Router, Routes, Route } from 'react-router-dom';
-import PlatformSelection from './screens/PlatformSelection/PlatformSelection';
-import { SongCount } from './screens/Questions/SongCount';
-import SongSelection from './screens/Questions/SongSelection';
-import { FavoriteGenres } from './screens/Questions/FavoriteGenres';
-import { FavoriteArtists } from './screens/Questions/FavoriteArtists';
-import { Languages } from './screens/Questions/Languages';
-import { ExplicitContent } from './screens/Questions/ExplicitContent';
-import { Mood } from './screens/Questions/Mood';
-import { Loading } from './screens/Loading/Loading';
-import Playlist from './screens/Playlist/Playlist';
-import { Export } from './screens/Export/Export';
-import { Callback } from './screens/Callback/Callback';
-import { Success } from './screens/Success/Success';
-import { Error } from './screens/Error/Error';
-import HowItWorks from './screens/HowItWorks/HowItWorks';
+import { lazy, Suspense } from 'react';
+import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { SessionProvider } from './lib/session';
+import { Home } from './screens/Home';
 
-// Import other question screens as needed
+const Create = lazy(() => import('./screens/Create'));
+const Making = lazy(() => import('./screens/Making'));
+const Playlist = lazy(() => import('./screens/Playlist'));
+const Shared = lazy(() => import('./screens/Shared'));
+const Export = lazy(() => import('./screens/Export'));
+const Callback = lazy(() => import('./screens/Callback'));
+const HowItWorks = lazy(() => import('./screens/HowItWorks'));
 
-const App: React.FC = () => {
-  return (
-    <Router>
-      <Routes>
-        {/* Landing */}
-        <Route path="/" element={<PlatformSelection />} />
-        <Route path="/how-it-works" element={<HowItWorks />} />
+const App = () => (
+  <SessionProvider>
+    <BrowserRouter>
+      <Suspense fallback={<div className="min-h-dvh" />}>
+        <Routes>
+          <Route path="/" element={<Home />} />
+          <Route path="/create" element={<Navigate to="/create/songs" replace />} />
+          <Route path="/create/:step" element={<Create />} />
+          <Route path="/making" element={<Making />} />
+          <Route path="/playlist/:id" element={<Playlist />} />
+          <Route path="/shared" element={<Shared />} />
+          <Route path="/export/:provider/:id" element={<Export />} />
+          <Route path="/callback" element={<Callback />} />
+          <Route path="/auth/callback" element={<Callback />} />
+          <Route path="/how-it-works" element={<HowItWorks />} />
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Routes>
+      </Suspense>
+    </BrowserRouter>
+  </SessionProvider>
+);
 
-        {/* Required Questions */}
-        <Route path="/questions/song-count" element={<SongCount />} />
-        <Route path="/questions/song-selection" element={<SongSelection />} />
-
-        {/* Optional Questions */}
-        <Route path="/questions/favorite-genres" element={<FavoriteGenres />} />
-        <Route path="/questions/favorite-artists" element={<FavoriteArtists />} />
-        <Route path="/questions/languages" element={<Languages />} />
-        <Route path="/questions/explicit-content" element={<ExplicitContent />} />
-        <Route path="/questions/mood" element={<Mood />} />
-        <Route path="/loading" element={<Loading />} />
-        <Route path="/playlist" element={<Playlist />} />
-        <Route path="/export" element={<Export />} />
-        <Route path="/callback" element={<Callback />} />
-        <Route path="/auth/callback" element={<Callback />} />
-        <Route path="/success" element={<Success />} />
-        <Route path="/error" element={<Error />} />
-        {/* Add other optional question routes here */}
-      </Routes>
-    </Router>
-  );
-};
-
-export default App; 
+export default App;

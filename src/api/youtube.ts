@@ -1,170 +1,129 @@
-import axios from 'axios';
+import { coreTitle, leadArtist } from '../../api/_lib/text.js';
+import { mapPool } from '../lib/pool';
+import { beginSignIn, ExportError, randomToken, SignInRequired, TokenStore } from './oauth';
 
-// Token exchange happens on the backend so the Google client secret never ships to the browser
-const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:3000/api';
+const CLIENT_ID = import.meta.env.VITE_YOUTUBE_CLIENT_ID;
+const REDIRECT_URI = import.meta.env.VITE_YOUTUBE_REDIRECT_URI;
+const tokens = new TokenStore('youtube');
 
-export class YouTubeAPI {
-  private clientId: string;
-  private redirectUri: string;
-  private apiKey: string;
-  private accessToken: string | null = null;
-  private refreshToken: string | null = null;
-
-  constructor() {
-    this.clientId = import.meta.env.VITE_YOUTUBE_CLIENT_ID;
-    this.redirectUri = import.meta.env.VITE_YOUTUBE_REDIRECT_URI;
-    this.apiKey = import.meta.env.VITE_YOUTUBE_API_KEY;
-    this.accessToken = localStorage.getItem('youtube_access_token');
-    this.refreshToken = localStorage.getItem('youtube_refresh_token');
-  }
-
-  getAuthUrl(): string {
-    const scope = 'https://www.googleapis.com/auth/youtube https://www.googleapis.com/auth/youtube.force-ssl';
-
-    const authUrl = new URL('https://accounts.google.com/o/oauth2/v2/auth');
-    authUrl.searchParams.append('client_id', this.clientId);
-    authUrl.searchParams.append('redirect_uri', this.redirectUri);
-    authUrl.searchParams.append('response_type', 'code');
-    authUrl.searchParams.append('scope', scope);
-    authUrl.searchParams.append('access_type', 'offline');
-    authUrl.searchParams.append('prompt', 'consent');
-    authUrl.searchParams.append('include_granted_scopes', 'true');
-
-    return authUrl.toString();
-  }
-
-  async handleAuthCallback(code: string): Promise<void> {
-    try {
-      const response = await axios.post(`${API_URL}/youtube/token`, {
-        code,
-        redirectUri: this.redirectUri
-      });
-
-      this.accessToken = response.data.access_token;
-      this.refreshToken = response.data.refresh_token;
-
-      if (this.accessToken) {
-        localStorage.setItem('youtube_access_token', this.accessToken);
-      }
-      if (this.refreshToken) {
-        localStorage.setItem('youtube_refresh_token', this.refreshToken);
-      }
-    } catch (error: any) {
-      if (error.response?.status === 403) {
-        throw new Error('This app is in testing mode. Please contact the developer to be added as a test user.');
-      }
-      console.error('YouTube authentication error:', error.response?.data || error);
-      throw error;
-    }
-  }
-
-  private async refreshAccessToken(): Promise<void> {
-    if (!this.refreshToken) {
-      const storedRefreshToken = localStorage.getItem('youtube_refresh_token');
-      if (storedRefreshToken) {
-        this.refreshToken = storedRefreshToken;
-      } else {
-        throw new Error('No refresh token available');
-      }
-    }
-
-    try {
-      const response = await axios.post(`${API_URL}/youtube/refresh`, {
-        refreshToken: this.refreshToken
-      });
-
-      this.accessToken = response.data.access_token;
-      if (this.accessToken) {
-        localStorage.setItem('youtube_access_token', this.accessToken);
-      }
-    } catch (error) {
-      console.error('Error refreshing YouTube token:', error);
-      throw error;
-    }
-  }
-
-  private async ensureAuthenticated(): Promise<void> {
-    if (!this.accessToken) {
-      throw new Error('Not authenticated with YouTube');
-    }
-  }
-
-  async searchTracks(query: string, limit: number = 10): Promise<any[]> {
-    try {
-      const response = await axios.get('https://www.googleapis.com/youtube/v3/search', {
-        params: {
-          part: 'snippet',
-          q: query,
-          type: 'video',
-          maxResults: limit,
-          key: this.apiKey
-        }
-      });
-
-      return response.data.items;
-    } catch (error) {
-      console.error('YouTube search error:', error);
-      throw error;
-    }
-  }
-
-  async createPlaylist(name: string, description: string, videoIds: string[]): Promise<void> {
-    await this.ensureAuthenticated();
-
-    try {
-      // First, create the playlist
-      const playlistResponse = await axios.post(
-        'https://www.googleapis.com/youtube/v3/playlists',
-        {
-          snippet: {
-            title: name,
-            description: description
-          },
-          status: {
-            privacyStatus: 'public'
-          }
-        },
-        {
-          headers: {
-            'Authorization': `Bearer ${this.accessToken}`,
-            'Content-Type': 'application/json'
-          },
-          params: { part: 'snippet,status' }
-        }
-      );
-
-      const playlistId = playlistResponse.data.id;
-
-      // Add videos to the playlist
-      for (const videoId of videoIds) {
-        await axios.post(
-          'https://www.googleapis.com/youtube/v3/playlistItems',
-          {
-            snippet: {
-              playlistId: playlistId,
-              resourceId: {
-                kind: 'youtube#video',
-                videoId: videoId
-              }
-            }
-          },
-          {
-            headers: {
-              'Authorization': `Bearer ${this.accessToken}`,
-              'Content-Type': 'application/json'
-            },
-            params: { part: 'snippet' }
-          }
-        );
-      }
-    } catch (error) {
-      if (axios.isAxiosError(error) && error.response?.status === 401) {
-        await this.refreshAccessToken();
-        return this.createPlaylist(name, description, videoIds);
-      }
-      throw error;
-    }
-  }
+export async function signIn(): Promise<void> {
+  const state = randomToken(16);
+  const params = new URLSearchParams({
+    client_id: CLIENT_ID,
+    redirect_uri: REDIRECT_URI,
+    response_type: 'code',
+    scope: 'https://www.googleapis.com/auth/youtube',
+    access_type: 'offline',
+    prompt: 'consent',
+    state,
+  });
+  beginSignIn({ provider: 'youtube', state }, `https://accounts.google.com/o/oauth2/v2/auth?${params}`);
 }
 
-export const youtubeAPI = new YouTubeAPI();
+async function requestToken(path: string, body: Record<string, string>): Promise<void> {
+  const response = await fetch(`/api/youtube/${path}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  if (!response.ok) {
+    tokens.clear();
+    throw new SignInRequired();
+  }
+  tokens.save(await response.json());
+}
+
+export const redeemCode = (code: string) => requestToken('token', { code, redirectUri: REDIRECT_URI });
+
+async function insert(resource: string, body: unknown, retried = false): Promise<any> {
+  if (!tokens.access) throw new SignInRequired();
+  const response = await fetch(`https://www.googleapis.com/youtube/v3/${resource}`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${tokens.access}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
+  if (response.ok) return response.json();
+  if (response.status === 401 && !retried && tokens.refresh) {
+    await requestToken('refresh', { refreshToken: tokens.refresh });
+    return insert(resource, body, true);
+  }
+  if (response.status === 401) throw new SignInRequired();
+  const reason = (await response.json().catch(() => null))?.error?.errors?.[0]?.reason;
+  if (reason === 'quotaExceeded') {
+    throw new ExportError('YouTube has reached its daily limit for this app. It resets at midnight Pacific time.');
+  }
+  if (reason === 'youtubeSignupRequired') {
+    throw new ExportError('Your Google account has no YouTube channel yet. Create one on YouTube, then try again.');
+  }
+  throw new ExportError('YouTube had a problem. Try again in a moment.');
+}
+
+async function findVideos(
+  tracks: { title: string; artist: string }[],
+  onProgress: (done: number) => void,
+): Promise<string[]> {
+  let done = 0;
+  let quotaReached = false;
+  let failed = false;
+  const ids = await mapPool(tracks, 4, async (track) => {
+    // Normalized so that every spelling of a song shares one cached answer.
+    const query = new URLSearchParams({ title: coreTitle(track.title), artist: leadArtist(track.artist) });
+    const response = await fetch(`/api/youtube/resolve?${query}`);
+    quotaReached ||= response.status === 429;
+    failed ||= !response.ok;
+    onProgress(++done);
+    return response.ok ? ((await response.json()).id as string | null) : null;
+  });
+  const found = [...new Set(ids.filter((id): id is string => !!id))];
+  if (!found.length) {
+    throw new ExportError(
+      quotaReached
+        ? 'YouTube has reached its daily search limit for this app. It resets at midnight Pacific time.'
+        : failed
+          ? 'YouTube search is not responding. Try again in a moment.'
+          : 'None of these songs turned up on YouTube.',
+    );
+  }
+  return found;
+}
+
+/** A playable queue that needs no sign-in and no write quota. */
+export async function queuePlaylist(
+  tracks: { title: string; artist: string }[],
+  onProgress: (done: number) => void,
+): Promise<{ url: string; missed: number }> {
+  const ids = await findVideos(tracks, onProgress);
+  return {
+    url: `https://www.youtube.com/watch_videos?video_ids=${ids.join(',')}`,
+    missed: tracks.length - ids.length,
+  };
+}
+
+export async function exportPlaylist(
+  playlist: { title: string; description: string; tracks: { title: string; artist: string }[] },
+  onProgress: (done: number) => void,
+): Promise<{ url: string; missed: number }> {
+  if (!tokens.access) throw new SignInRequired();
+  const ids = await findVideos(playlist.tracks, onProgress);
+  const created = await insert('playlists?part=snippet,status', {
+    snippet: { title: playlist.title, description: `${playlist.description} Made with MewFlo.`.trim() },
+    status: { privacyStatus: 'public' },
+  });
+  // One at a time: parallel inserts into one playlist fail with conflicts.
+  let added = 0;
+  for (const videoId of ids) {
+    try {
+      await insert('playlistItems?part=snippet', {
+        snippet: { playlistId: created.id, resourceId: { kind: 'youtube#video', videoId } },
+      });
+      added++;
+    } catch (error) {
+      if (!added) throw error;
+      break; // Keep what was saved and report the rest as missed.
+    }
+  }
+  return {
+    url: `https://music.youtube.com/playlist?list=${created.id}`,
+    missed: playlist.tracks.length - added,
+  };
+}

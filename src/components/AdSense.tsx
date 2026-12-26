@@ -1,32 +1,23 @@
-import React, { useEffect } from 'react';
+import { useEffect } from 'react';
 
-declare global {
-  interface Window {
-    adsbygoogle: any[];
-  }
-}
+const SLOT = import.meta.env.VITE_ADSENSE_SLOT;
 
-const AdSense: React.FC = () => {
+/** Shows nothing until a real ad unit is set in VITE_ADSENSE_SLOT. */
+const AdSense = () => {
   useEffect(() => {
-    // The AdSense loader script is included once in index.html;
-    // here we only request an ad for this slot.
-    try {
-      (window.adsbygoogle = window.adsbygoogle || []).push({});
-    } catch (err) {
-      console.error('AdSense error:', err);
-    }
+    if (SLOT) (window.adsbygoogle ??= []).push({});
   }, []);
 
+  if (!SLOT) return null;
   return (
     <ins
-      className="adsbygoogle"
-      style={{ display: 'block', width: '728px', height: '90px' }}
+      className="adsbygoogle mt-10 block"
       data-ad-client="ca-pub-8678304253364241"
-      data-ad-slot="1234567890"
+      data-ad-slot={SLOT}
       data-ad-format="auto"
       data-full-width-responsive="true"
     />
   );
 };
 
-export default AdSense; 
+export default AdSense;

@@ -1,108 +1,88 @@
-# MewFlo - AI Playlist Maker
+# MewFlo
 
-MewFlo is an AI-powered web app that generates personalized music playlists based on your song preferences, favorite genres, artists, languages, mood, and more — then exports them directly to Spotify or YouTube Music.
+Describe a mood, a moment or a sound. MewFlo writes the playlist, checks that every song is real, and saves it to Spotify or YouTube Music.
 
-**Live Demo:** [https://mewflo.vercel.app](https://mewflo.vercel.app)
+**Live:** [mewflo.vercel.app](https://mewflo.vercel.app)
 
-## Features
+## What it does
 
-- AI playlist generation with 6-model fallback chain (Claude → Gemini → OpenAI → Tencent Hy3 → GPT-OSS)
-- Export to Spotify (PKCE auth) and YouTube Music (OAuth 2.0)
-- Song search across platforms
-- Customizable preferences: genres, artists, languages, mood, explicit content filter, song count
-- Smooth animated UI with responsive design
+- Makes a playlist from one sentence, or from songs, artists, genres, languages and moods you pick
+- Looks each song up in Apple's catalog, then replaces invented songs, and explicit ones unless you allow them
+- Orders songs by energy: rise and settle, build up, or wind down
+- Lets you preview, swap, remove, or rework the list with a short note
+- Saves to Spotify or YouTube Music, or plays on YouTube with no sign-in
+- Shares by link, copied text or CSV. There is no database: the playlist is stored in the link itself
 
-## Tech Stack
+## How it works
 
-**Frontend** — React 18, TypeScript, Vite, Tailwind CSS, Radix UI, Motion
+1. The model proposes more songs than needed, each with a fit score, an energy level and a genre (`api/_lib/models.ts`).
+2. Plain code picks the final set for fit and variety, orders it by energy, and keeps the rest as spares (`api/_lib/engine.ts`).
+3. The browser checks each song against the iTunes Search API and draws on the spares when one fails (`src/lib/settle.ts`).
 
-**Backend** — Node.js, Express, TypeScript, Spotify Web API, Claude, Google Gemini, OpenAI, OpenRouter (Tencent Hy3, GPT-OSS), YouTube Data API v3
+Swapping, removing and reordering use no AI calls. The rules live in code, so any model that returns JSON will do.
 
-## Getting Started
+## Run it locally
 
-### Prerequisites
+You need Node.js 20.3 or newer, and a key for at least one AI provider.
 
-- Node.js >= 18
-- A [Spotify Developer](https://developer.spotify.com/dashboard) app
-- A [Google Cloud](https://console.cloud.google.com) project with:
-  - OAuth 2.0 client (for YouTube export)
-  - YouTube Data API v3 enabled
-  - Gemini API key (from [Google AI Studio](https://aistudio.google.com/apikey))
-- An [Anthropic](https://console.anthropic.com/settings/keys) API key (optional — primary model, used first when available)
-- An [OpenAI](https://platform.openai.com/api-keys) API key (optional — fallback when Gemini is unavailable)
-- An [OpenRouter](https://openrouter.ai/keys) API key (optional — free-tier fallback via Tencent Hy3 and GPT-OSS-120B)
-
-### Setup
-
-1. Clone and install:
 ```bash
 git clone https://github.com/YaseensCodeMuseum/MewFlo.git
 cd MewFlo
 npm install
-cd backend && npm install
-```
-
-2. Create a `.env` file in the project root (this file is gitignored and shared by both frontend and backend):
-```env
-PORT=3000
-
-# Frontend (public — Vite bundles VITE_* vars into the browser JS)
-VITE_API_URL=http://localhost:3000/api
-VITE_SPOTIFY_CLIENT_ID=<your_spotify_client_id>
-VITE_SPOTIFY_REDIRECT_URI=http://localhost:5173/callback
-VITE_YOUTUBE_CLIENT_ID=<your_google_oauth_client_id>
-VITE_YOUTUBE_REDIRECT_URI=http://localhost:5173/callback
-VITE_YOUTUBE_API_KEY=<your_youtube_api_key>
-
-# Backend secrets (never prefix these with VITE_)
-ANTHROPIC_API_KEY=<your_anthropic_api_key>
-GEMINI_API_KEY=<your_gemini_api_key>
-OPENAI_API_KEY=<your_openai_api_key>
-OPENROUTER_API_KEY=<your_openrouter_api_key>
-SPOTIFY_CLIENT_ID=<your_spotify_client_id>
-SPOTIFY_CLIENT_SECRET=<your_spotify_client_secret>
-YOUTUBE_CLIENT_ID=<your_google_oauth_client_id>
-YOUTUBE_CLIENT_SECRET=<your_google_oauth_client_secret>
-YOUTUBE_API_KEY=<your_youtube_api_key>
-```
-
-> **Note:** `VITE_`-prefixed variables are embedded in the public JS bundle by design — only put client IDs and public API keys there, never secrets.
-
-3. Run locally (two terminals):
-```bash
-# Terminal 1 — backend
-cd backend && npm run dev
-
-# Terminal 2 — frontend
 npm run dev
 ```
 
-4. Open [http://localhost:5173](http://localhost:5173)
+Open [http://127.0.0.1:5173](http://127.0.0.1:5173). The API runs inside the same dev server. Use this address rather than `localhost`, because Spotify does not accept `localhost` as a redirect address.
 
-## Deployment
+Run the tests with `npm test`.
 
-The project deploys as a single Vercel project — the frontend is served statically and the backend runs as a serverless function under `/api`.
+### Environment variables
 
-1. Push to GitHub
-2. Import the repo in [Vercel](https://vercel.com)
-3. Add the environment variables listed above in **Settings → Environment Variables** (use `VITE_API_URL=/api` for production)
-4. Deploy
+Put these in `.env` in the project root. It is gitignored.
 
-## Contributing
+```env
+# AI providers: set at least one. They are tried in this order.
+GEMINI_API_KEY=
+GROQ_API_KEY=
+OPENROUTER_API_KEY=
+OPENAI_API_KEY=
+ANTHROPIC_API_KEY=
 
-Contributions are welcome!
+# Spotify
+VITE_SPOTIFY_CLIENT_ID=
+VITE_SPOTIFY_REDIRECT_URI=http://127.0.0.1:5173/callback
 
-1. Fork the repo
-2. Create a feature branch (`git checkout -b feature/my-feature`)
-3. Commit your changes
-4. Open a Pull Request
+# YouTube Music
+VITE_YOUTUBE_CLIENT_ID=
+VITE_YOUTUBE_REDIRECT_URI=http://127.0.0.1:5173/callback
+YOUTUBE_CLIENT_ID=
+YOUTUBE_CLIENT_SECRET=
+YOUTUBE_API_KEY=
+```
+
+Anything starting with `VITE_` ends up in the public JavaScript, so never put a secret there.
+
+Optional:
+
+| Variable | Purpose |
+| --- | --- |
+| `AI_ORDER` | Providers to use, in order, such as `groq,gemini` |
+| `GEMINI_MODEL`, `GROQ_MODEL`, `OPENROUTER_MODEL`, `OPENAI_MODEL`, `ANTHROPIC_MODEL` | Replace a provider's default models (comma-separated) |
+| `VITE_ADSENSE_SLOT` | Ad slot ID. Ads stay off without it |
+
+### Accounts you need
+
+- **Spotify:** create an app in the [developer dashboard](https://developer.spotify.com/dashboard) and add the redirect address. New apps only work for the owner and a few invited accounts.
+- **Google:** create a project in the [Cloud console](https://console.cloud.google.com), enable YouTube Data API v3, then create an OAuth client and an API key. The default quota allows 100 searches a day, so found videos are cached for all listeners.
+
+## Deploy
+
+Import the repository in [Vercel](https://vercel.com) and add the variables above, with the redirect addresses set to `https://<your-domain>/callback`. The site is served statically and `api/index.ts` runs as one function.
 
 ## License
 
-MIT — see [LICENSE](LICENSE) for details.
+MIT. See [LICENSE](LICENSE).
 
 ## Contact
 
-Instagram — [@yaleftonseen](https://instagram.com/yaleftonseen)
-
-Portfolio — [yaseensportfolio.vercel.app](https://yaseensportfolio.vercel.app)
+[@yaleftonseen](https://instagram.com/yaleftonseen) on Instagram, or [yaseensportfolio.vercel.app](https://yaseensportfolio.vercel.app)
